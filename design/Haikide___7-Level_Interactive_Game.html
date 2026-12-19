@@ -1,0 +1,329 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Haikide — 7-Level Interactive Pitch Game</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="8c3834c0f8ce1b12===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'forest-green': '#1B4332',
+        'sunset-orange': '#E76F51',
+        'soft-cream': '#F8F9FA',
+        'dark-slate': '#1F2937',
+        'primary': '#1B4332',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#CFFBE2',
+        'on-primary-container': '#0E3727',
+        'secondary': '#E76F51',
+        'on-secondary': '#1A1C1A',
+        'secondary-container': '#FFEDE9',
+        'on-secondary-container': '#621100',
+        'surface': '#F8F9FA',
+        'on-surface': '#1F2937',
+        'on-surface-variant': '#454745',
+        'surface-container-low': '#FFFFFF',
+        'surface-container': '#F0F1EE',
+        'surface-container-high': '#E2E3E0',
+        'outline': '#59605B',
+        'outline-variant': '#DDE4DE',
+        'success': '#274E3D',
+        'on-success': '#FFFFFF',
+        'warning': '#A33D23',
+        'on-warning': '#FFFFFF',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '64px',
+        'page-margin': '48px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'timer-tick': '300ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'timer-tick': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'timer-tick': 'linear',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Top Game HUD Bar -->
+    <header class="w-full bg-surface-container-low border-b border-outline-variant">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex items-center justify-between gap-gutter-lg">
+
+        <!-- Left: Back + Level Indicator -->
+        <div class="flex items-center gap-gutter-md">
+          <a href="../landing-page/HaikideLandingPage.html" aria-label="Back to Haikide landing page" class="inline-flex items-center justify-center w-10 h-10 rounded-md bg-surface-container-low text-on-surface border border-outline-variant hover:bg-surface-container transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+          </a>
+
+          <div class="flex items-center gap-gutter-sm">
+            <!-- COMPONENT: badge-dot -->
+            <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Active level" class="inline-block w-2.5 h-2.5 rounded-full bg-secondary shrink-0"></span>
+            <!-- COMPONENT: typography-label -->
+            <span id="level-indicator" data-component-id="typography-label" data-component-type="typography" data-component-variant="label" data-design-text-token="title-md" class="font-headline text-title-md text-on-surface tabular-nums">Level 1/7 — Problem</span>
+          </div>
+        </div>
+
+        <!-- Center: Timer Bar -->
+        <div class="flex-1 max-w-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Trail Timer</span>
+            <span id="timer-label" class="font-mono text-mono-md text-primary tabular-nums" data-design-text-token="mono-md">25s</span>
+          </div>
+          <div class="w-full h-2.5 rounded-full bg-surface-container overflow-hidden border border-outline-variant">
+            <div id="timer-bar" class="h-full bg-secondary rounded-full transition-all duration-timer-tick ease-timer-tick" style="width: 100%;"></div>
+          </div>
+        </div>
+
+        <!-- Right: Score Tracker Badge -->
+        <div class="flex items-center gap-gutter-sm">
+          <!-- COMPONENT: badge-status -->
+          <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary-container text-on-primary-container tabular-nums">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">emoji_events</span>
+            <span id="score-tracker" data-design-text-token="label-lg" class="font-label text-label-lg">Score: 0 pts</span>
+          </span>
+        </div>
+
+      </div>
+    </header>
+
+    <!-- Main 16:9 Outdoor Stage + Bottom Overlay Panel -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-lg flex flex-col justify-center">
+      <div class="relative w-full aspect-video rounded-xl overflow-hidden border border-outline-variant bg-surface-container-low">
+
+        <!-- 16:9 Outdoor Mountain Background -->
+        <img id="stage-bg" src="https://lh3.googleusercontent.com/aida/ALJJyrAqT4tjmGR5rcSzo377A-vTHRY6uH4MfjlMPfxaC8qSbIhvfnl6RfX3UjdrgcCp_oSxGhxjNEYeRuknpGHbLNA3gpstsj1FAodH2lC7DMx75KY74m6h-PeMP5gIdgP5PPY-CoP5OubpDrk30CzI8VXqgGCid5sSLm39Uxwfbo7STi46oLIqZbCrz5bW-JWSJLpS2jnber4xnHusZd2omTS5ACg-BtAUAUWAoWnvouhuH2pqYP7v1JV6uuQ" alt="16:9 flat 2D vector Georgian mountain trail with wooden signposts" class="w-full h-full object-cover" data-stitch-original-src="9160a6512aa1930b===../../uploads/gemini_generated_image_0d67843652e0d784-ee3259.jpg">
+
+        <!-- Custom 2D Vector Character Positioned on Stage -->
+        <div class="absolute right-10 bottom-44 w-44 h-56 rounded-xl bg-surface-container-low border border-outline-variant p-gutter-sm flex items-center justify-center z-10">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrCzvZ7XjdaQg6vNzbpz34ps2i_qL9Rr6M1xydyARx0q2Ekt_vYn8_1uSGOzhRtfioWZAPk2U_MhDsEL-R5szhuSa9Ph8RqSauDWyiNtPRH2PPm7y6pamkHx9Z0bT81ZcDx30ZWS06vGImX9jb96pA4ndwPAzElhpYAl-IBvxtpZ4SnmEWS6vvaIAYwZ4xj7rQyQ2gtMMb1cRAqtUufES2mPi9DMrsanm7sjKlAU_Y4oQLQetqCQmi1r648" alt="Haikide 2D vector founder character on the trail" class="w-full h-full object-contain" data-stitch-original-src="418952f846b6fc1a===../../uploads/gemini_generated_image_918c8e20caa00e89-becaaf.jpg">
+        </div>
+
+        <!-- Bottom Overlay Panel (<= 12 words key point, interactive choices, Next Level button) -->
+        <!-- COMPONENT: card-action -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="absolute inset-x-6 bottom-6 z-20 bg-surface-container-low border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-gutter-md">
+            <h1 id="level-keypoint" class="font-headline text-headline-md text-on-surface text-balance" data-design-text-token="headline-md">
+              Hikers get lost in Georgian mountains due to inaccurate maps.
+            </h1>
+            <span id="choice-feedback" class="font-label text-label-md text-primary shrink-0" data-design-text-token="label-md">
+              Pick the best action
+            </span>
+          </div>
+
+          <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-gutter-md">
+            <!-- Interactive Choice Buttons -->
+            <div id="choices-container" class="grid grid-cols-1 md:grid-cols-3 gap-gutter-sm flex-1">
+              <!-- COMPONENT: card-interactive-2 -->
+              <button type="button" data-choice-index="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="choice-btn bg-surface-container border border-outline-variant rounded-md px-gutter-md py-3 flex items-center gap-gutter-sm text-left transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <span class="material-symbols-outlined text-primary shrink-0" aria-hidden="true">explore</span>
+                <span class="choice-text font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Use Haikide Offline Map</span>
+              </button>
+
+              <button type="button" data-choice-index="1" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="choice-btn bg-surface-container border border-outline-variant rounded-md px-gutter-md py-3 flex items-center gap-gutter-sm text-left transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <span class="material-symbols-outlined text-primary shrink-0" aria-hidden="true">signal_wifi_off</span>
+                <span class="choice-text font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Guess Without Signal</span>
+              </button>
+
+              <button type="button" data-choice-index="2" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="choice-btn bg-surface-container border border-outline-variant rounded-md px-gutter-md py-3 flex items-center gap-gutter-sm text-left transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <span class="material-symbols-outlined text-primary shrink-0" aria-hidden="true">turn_right</span>
+                <span class="choice-text font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Turn Back Early</span>
+              </button>
+            </div>
+
+            <!-- Clear Next Level Button -->
+            <!-- COMPONENT: button-secondary -->
+            <button id="next-level-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-md bg-secondary text-on-secondary font-label text-label-lg shrink-0 transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary active:scale-[0.99]">
+              <span id="next-level-label" data-design-text-token="label-lg">Next Level</span>
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+        </article>
+
+      </div>
+    </main>
+
+  </div>
+
+  <script data-stitch-original-script="9160a6512aa1930b===../../uploads/gemini_generated_image_0d67843652e0d784-ee3259.jpg|||5bf657faf502153b===../../uploads/gemini_generated_image_0d67843652e0d784-0edffa.jpg|||9160a6512aa1930b===../../uploads/gemini_generated_image_0d67843652e0d784-ee3259.jpg|||027f9bf378198cd6===../../uploads/gemini_generated_image_0d67843652e0d784-e3f548.jpg|||5bf657faf502153b===../../uploads/gemini_generated_image_0d67843652e0d784-0edffa.jpg|||027f9bf378198cd6===../../uploads/gemini_generated_image_0d67843652e0d784-e3f548.jpg|||9160a6512aa1930b===../../uploads/gemini_generated_image_0d67843652e0d784-ee3259.jpg">
+    (function () {
+      var levels = [
+        {
+          title: "Level 1/7 — Problem",
+          keypoint: "Hikers get lost in Georgian mountains due to inaccurate maps.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrAqT4tjmGR5rcSzo377A-vTHRY6uH4MfjlMPfxaC8qSbIhvfnl6RfX3UjdrgcCp_oSxGhxjNEYeRuknpGHbLNA3gpstsj1FAodH2lC7DMx75KY74m6h-PeMP5gIdgP5PPY-CoP5OubpDrk30CzI8VXqgGCid5sSLm39Uxwfbo7STi46oLIqZbCrz5bW-JWSJLpS2jnber4xnHusZd2omTS5ACg-BtAUAUWAoWnvouhuH2pqYP7v1JV6uuQ",
+          choices: ["Use Haikide Offline Map", "Guess Without Signal", "Turn Back Early"],
+          best: 0
+        },
+        {
+          title: "Level 2/7 — Validation",
+          keypoint: "Three hiker interviews confirmed route confusion is the top pain.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrDIWrMm0QpO6eXTfps9EfYPnLNCf7A3xPctjQueayccwqAEQUYno7oGkoDUGFg8BuzUaxKp5sywrrTrwfgKVL_2pN2_FBYWxqFQMHR_7LlmqaLpAxoPqhSH5EY26TML2PmZVo1OnUmA5ebq4Ex57DgrOYHCQdHQPMJLxenmRTZ6tAIbMZwiOtxAL9AyViJGy2lTgELH9C6EPSG2ymDYAOO20tMxspGZ0SiYYtiHPGJ4JaCC-QlNe5HZuWft",
+          choices: ["Build Verified Trail Data", "Ignore User Feedback", "Copy Generic Maps"],
+          best: 0
+        },
+        {
+          title: "Level 3/7 — Offline Maps",
+          keypoint: "Premium offline maps keep hikers safe without mobile signal.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrAqT4tjmGR5rcSzo377A-vTHRY6uH4MfjlMPfxaC8qSbIhvfnl6RfX3UjdrgcCp_oSxGhxjNEYeRuknpGHbLNA3gpstsj1FAodH2lC7DMx75KY74m6h-PeMP5gIdgP5PPY-CoP5OubpDrk30CzI8VXqgGCid5sSLm39Uxwfbo7STi46oLIqZbCrz5bW-JWSJLpS2jnber4xnHusZd2omTS5ACg-BtAUAUWAoWnvouhuH2pqYP7v1JV6uuQ",
+          choices: ["Unlock Offline Pack", "Wait for 4G Signal", "Print Paper Sketches"],
+          best: 0
+        },
+        {
+          title: "Level 4/7 — Gear Rental",
+          keypoint: "Rent verified tents and poles directly along your trail.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrCFXya3EZm4Le61Q8ooL2eO9CmPaK8SGrwvebRR5-mlmJfd5UNx60WlH3jcH11WOykPLn_FrWggTtDxRzL3vPBcyZ8AhvRjP9eJilwgePgcoF6BNLqtYHj9bsiJ8yjX5O9UBtCZkC8wnW-2r0QHMG0RC-RyduH0Fq25881_Y7C1FUoE4BVNUS7a_eKfaXCThYTUWEPZgA1DvYmhaN-WhZ5-dBg9NMjA5VcOOFvezyDrsH4W76tDTfoRS9WP",
+          choices: ["Book Gear on Haikide", "Carry Heavy Extras", "Skip Night Camp"],
+          best: 0
+        },
+        {
+          title: "Level 5/7 — Rated Guides",
+          keypoint: "Book rated local guides for safer high-altitude Georgian treks.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrDIWrMm0QpO6eXTfps9EfYPnLNCf7A3xPctjQueayccwqAEQUYno7oGkoDUGFg8BuzUaxKp5sywrrTrwfgKVL_2pN2_FBYWxqFQMHR_7LlmqaLpAxoPqhSH5EY26TML2PmZVo1OnUmA5ebq4Ex57DgrOYHCQdHQPMJLxenmRTZ6tAIbMZwiOtxAL9AyViJGy2lTgELH9C6EPSG2ymDYAOO20tMxspGZ0SiYYtiHPGJ4JaCC-QlNe5HZuWft",
+          choices: ["Hire 5-Star Guide", "Climb Solo Unprepared", "Ask Random Tourists"],
+          best: 0
+        },
+        {
+          title: "Level 6/7 — Revenue",
+          keypoint: "Premium maps, gear fees, and energy sponsors fund growth.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrCFXya3EZm4Le61Q8ooL2eO9CmPaK8SGrwvebRR5-mlmJfd5UNx60WlH3jcH11WOykPLn_FrWggTtDxRzL3vPBcyZ8AhvRjP9eJilwgePgcoF6BNLqtYHj9bsiJ8yjX5O9UBtCZkC8wnW-2r0QHMG0RC-RyduH0Fq25881_Y7C1FUoE4BVNUS7a_eKfaXCThYTUWEPZgA1DvYmhaN-WhZ5-dBg9NMjA5VcOOFvezyDrsH4W76tDTfoRS9WP",
+          choices: ["Partner With Energy Brands", "Run Zero Revenue", "Add Intrusive Ads"],
+          best: 0
+        },
+        {
+          title: "Level 7/7 — Grant Ask",
+          keypoint: "15 000 GEL launches Georgia's unified hiking app this season.",
+          bg: "https://lh3.googleusercontent.com/aida/ALJJyrAqT4tjmGR5rcSzo377A-vTHRY6uH4MfjlMPfxaC8qSbIhvfnl6RfX3UjdrgcCp_oSxGhxjNEYeRuknpGHbLNA3gpstsj1FAodH2lC7DMx75KY74m6h-PeMP5gIdgP5PPY-CoP5OubpDrk30CzI8VXqgGCid5sSLm39Uxwfbo7STi46oLIqZbCrz5bW-JWSJLpS2jnber4xnHusZd2omTS5ACg-BtAUAUWAoWnvouhuH2pqYP7v1JV6uuQ",
+          choices: ["Back Haikide — 15 000 GEL", "Delay Until Next Year", "Split Into 5 Apps"],
+          best: 0
+        }
+      ];
+
+      var current = 0;
+      var score = 0;
+      var answered = false;
+
+      var levelEl = document.getElementById("level-indicator");
+      var keypointEl = document.getElementById("level-keypoint");
+      var bgEl = document.getElementById("stage-bg");
+      var scoreEl = document.getElementById("score-tracker");
+      var feedbackEl = document.getElementById("choice-feedback");
+      var nextBtn = document.getElementById("next-level-btn");
+      var nextLabel = document.getElementById("next-level-label");
+      var choiceBtns = document.querySelectorAll(".choice-btn");
+
+      function renderLevel() {
+        var lvl = levels[current];
+        answered = false;
+        levelEl.textContent = lvl.title;
+        keypointEl.textContent = lvl.keypoint;
+        bgEl.src = lvl.bg;
+        feedbackEl.textContent = "Pick the best action";
+        nextLabel.textContent = current === levels.length - 1 ? "Restart Pitch" : "Next Level";
+
+        choiceBtns.forEach(function (btn, idx) {
+          btn.querySelector(".choice-text").textContent = lvl.choices[idx];
+          btn.classList.remove("bg-primary-container", "border-primary");
+          btn.classList.add("bg-surface-container", "border-outline-variant");
+        });
+      }
+
+      choiceBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var idx = parseInt(btn.getAttribute("data-choice-index"), 10);
+          var lvl = levels[current];
+          choiceBtns.forEach(function (b) {
+            b.classList.remove("bg-primary-container", "border-primary");
+            b.classList.add("bg-surface-container", "border-outline-variant");
+          });
+          btn.classList.remove("bg-surface-container", "border-outline-variant");
+          btn.classList.add("bg-primary-container", "border-primary");
+
+          if (!answered) {
+            if (idx === lvl.best) {
+              score += 100;
+              feedbackEl.textContent = "+100 pts — Great call!";
+            } else {
+              score += 25;
+              feedbackEl.textContent = "+25 pts — Try Haikide's way!";
+            }
+            scoreEl.textContent = "Score: " + score + " pts";
+            answered = true;
+          }
+        });
+      });
+
+      nextBtn.addEventListener("click", function () {
+        if (current < levels.length - 1) {
+          current += 1;
+        } else {
+          current = 0;
+          score = 0;
+          scoreEl.textContent = "Score: 0 pts";
+        }
+        renderLevel();
+      });
+    })();
+  </script>
+
+
+</body></html>

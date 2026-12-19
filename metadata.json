@@ -1,0 +1,6 @@
+{
+  "name": "Haikide — 7-Level Interactive Pitch Game",
+  "description": "An interactive 7-level pitch game introducing Haikide, Georgia's unified hiking app with offline maps, trailhead gear rental, and rated local guides.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
