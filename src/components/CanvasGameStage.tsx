@@ -16,11 +16,21 @@ import {
 } from '../data/levels';
 import { GrantAllocation, LevelConfig } from '../types/game';
 import { loadCutoutCharacter, loadImage } from '../utils/sprite';
+import {
+  drawFacetedRock,
+  drawForegroundDepthFrame,
+  drawGrantStation3D,
+  drawOpenTerrainFloor,
+  drawParallaxRidges,
+  drawPerspectiveGround,
+  drawRoundedRectPath,
+  getDepthScale,
+} from '../utils/canvasDepth';
 
 const CW = 1024;
 const CH = 480;
 
-type SoundType = 'best' | 'alt' | 'step' | 'jump' | 'combo' | 'firework';
+type SoundType = 'best' | 'alt' | 'step' | 'jump' | 'combo' | 'firework' | 'ovation';
 
 interface Particle {
   x: number;
@@ -356,6 +366,12 @@ export function CanvasGameStage({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // HiDPI / Retina crisp canvas backing buffer
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(CW * dpr);
+    canvas.height = Math.round(CH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
     setIsWin(false);
     setComboDisplay(1);
 
@@ -412,6 +428,10 @@ export function CanvasGameStage({
     let comboTimer = 0;
     let fireworkTimer = 0;
     let afterimageTimer = 0;
+    let camX = 0;
+    let camY = 0;
+    let camDip = 0;
+    let ovationTimer = 0;
     const stationBounce: Record<string, number> = { app: 0, marketing: 0, partners: 0 };
 
     // Ambient sky clouds & soaring birds
@@ -493,10 +513,14 @@ export function CanvasGameStage({
       setIsWin(true);
       setStatusLabel(label);
 
+      const isSummitOrFinish =
+        level.id === 1 || level.id === 3 || level.id === 4 || level.id === 7;
+      const winSound: SoundType = isSummitOrFinish ? 'ovation' : 'best';
+
       const speedBonus = Math.max(0, Math.round(timeLeftRef.current * 2));
       const totalAward = bonusPoints + speedBonus;
       if (totalAward > 0) {
-        onAwardRef.current(totalAward, 'best');
+        onAwardRef.current(totalAward, winSound);
         spawnFloat(
           player.x,
           player.y - 110,
@@ -504,7 +528,10 @@ export function CanvasGameStage({
           '#1B4332',
           1.2
         );
+      } else if (isSummitOrFinish) {
+        onAwardRef.current(0, 'ovation');
       }
+
       spawnRing(player.x, player.y - 40, 110, '#CFFBE2');
       spawnBurst(
         player.x,
@@ -515,6 +542,18 @@ export function CanvasGameStage({
         210,
         'rect'
       );
+
+      if (isSummitOrFinish) {
+        ovationTimer = 3.1;
+        // Side confetti cannons!
+        const palette = ['#E76F51', '#CFFBE2', '#F4A261', '#1B4332', '#FFFFFF'];
+        spawnBurst(54, CH - 64, 28, palette, 340, 220, 'rect');
+        spawnBurst(CW - 54, CH - 64, 28, palette, 340, 220, 'rect');
+        spawnBurst(CW / 2, 120, 24, palette, 260, 140, 'star');
+        spawnFloat(CW / 2 - 120, 155, 'ბრავო! 👏', '#E76F51', 1.35);
+        spawnFloat(CW / 2 + 120, 145, 'ურააა!', '#1B4332', 1.35);
+      }
+
       if (level.id === 7) {
         fireworkTimer = 0.15;
         launchFirework(260, 110);
@@ -579,6 +618,15 @@ export function CanvasGameStage({
     ];
     const l3Flag = { x: 925, y: l3GroundY };
     let l3GotCount = 0;
+
+    // Level 3 funny hiking WC spot mini-challenge
+    const l3WrongSpot = { x: 235, cooldown: 0 };
+    const l3RightSpot = { x: 560 };
+    let l3WcUrgent = false;
+    let l3WcTriggered = false;
+    let l3WcHidingTimer = 0;
+    let l3WcDone = false;
+    let l3WcRustle = 0;
 
     const l4StartX = 110;
     const l4FinishX = 900;
@@ -841,12 +889,13 @@ export function CanvasGameStage({
       if (img) {
         const iw = img.naturalWidth || CW;
         const ih = img.naturalHeight || CH;
-        const scale = Math.max(CW / iw, CH / ih);
+        // Slight overscan (1.1x) so horizontal + vertical damped parallax never reveals edges
+        const scale = Math.max(CW / iw, CH / ih) * 1.1;
         const dw = iw * scale;
         const dh = ih * scale;
-        // Subtle parallax pan reacting to player X!
-        const panOffset = ((player.x - CW / 2) / CW) * -18;
-        ctx.drawImage(img, (CW - dw) / 2 + panOffset, (CH - dh) / 2, dw, dh);
+        const panX = -camX * 26;
+        const panY = -camY * 12;
+        ctx.drawImage(img, (CW - dw) / 2 + panX, (CH - dh) / 2 + panY, dw, dh);
       } else {
         const grad = ctx.createLinearGradient(0, 0, 0, CH);
         grad.addColorStop(0, '#E76F51');
@@ -856,64 +905,71 @@ export function CanvasGameStage({
         ctx.fillRect(0, 0, CW, CH);
       }
 
-      // Warm diagonal sunbeam glow
-      const beam = ctx.createLinearGradient(0, 0, CW * 0.65, CH * 0.7);
-      beam.addColorStop(0, 'rgba(255, 240, 210, 0.22)');
-      beam.addColorStop(0.5, 'rgba(255, 240, 210, 0.05)');
-      beam.addColorStop(1, 'rgba(27, 67, 50, 0.16)');
+      // Warm diagonal volumetric sunbeam rays (upper-left sun source)
+      ctx.save();
+      const beam = ctx.createLinearGradient(0, 0, CW * 0.72, CH * 0.78);
+      beam.addColorStop(0, 'rgba(255, 244, 214, 0.28)');
+      beam.addColorStop(0.42, 'rgba(255, 240, 205, 0.08)');
+      beam.addColorStop(1, 'rgba(27, 67, 50, 0.18)');
       ctx.fillStyle = beam;
       ctx.fillRect(0, 0, CW, CH);
 
-      // Soaring alpine birds
-      ctx.strokeStyle = 'rgba(31, 41, 55, 0.35)';
-      ctx.lineWidth = 2;
+      // Soft angled god-rays sweeping lazily from upper-left peak
+      ctx.fillStyle = 'rgba(255, 248, 224, 0.07)';
+      for (let r = 0; r < 3; r++) {
+        const rx = 80 + r * 175 + Math.sin(clock * 0.4 + r) * 18 - camX * 16;
+        ctx.beginPath();
+        ctx.moveTo(rx, 0);
+        ctx.lineTo(rx + 68, 0);
+        ctx.lineTo(rx + 260, CH);
+        ctx.lineTo(rx + 145, CH);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Soaring alpine birds (distant depth layer)
+      ctx.strokeStyle = 'rgba(31, 41, 55, 0.32)';
+      ctx.lineWidth = 1.9;
       for (const b of birds) {
+        const bx = b.x - camX * 10;
+        const by = b.y - camY * 5;
         const flap = Math.sin(clock * 6 + b.wing) * 5;
         ctx.beginPath();
-        ctx.moveTo(b.x - 10, b.y + flap);
-        ctx.quadraticCurveTo(b.x - 4, b.y - 4, b.x, b.y);
-        ctx.quadraticCurveTo(b.x + 4, b.y - 4, b.x + 10, b.y + flap);
+        ctx.moveTo(bx - 10, by + flap);
+        ctx.quadraticCurveTo(bx - 4, by - 4, bx, by);
+        ctx.quadraticCurveTo(bx + 4, by - 4, bx + 10, by + flap);
         ctx.stroke();
       }
 
-      // Floating sunlit dust motes
+      // Layered parallax mountain silhouettes + horizon mist
+      drawParallaxRidges(ctx, CW, CH, camX, camY, level.id, clock);
+
+      // Floating sunlit dust/pollen motes with depth parallax
       for (const m of dustMotes) {
-        const alpha = 0.25 + 0.25 * Math.sin(clock * 2 + m.phase);
+        const alpha = 0.22 + 0.28 * Math.sin(clock * 2.2 + m.phase);
+        const mx = m.x - camX * (12 + m.r * 9);
+        const my = m.y - camY * (5 + m.r * 3);
         ctx.fillStyle = `rgba(255, 252, 235, ${alpha.toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.arc(mx, my, m.r, 0, Math.PI * 2);
         ctx.fill();
       }
     };
 
     const drawGroundStrip = (yTop: number) => {
-      const grad = ctx.createLinearGradient(0, yTop, 0, CH);
-      grad.addColorStop(0, '#1B4332');
-      grad.addColorStop(1, '#122E22');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, yTop, CW, CH - yTop);
-      ctx.fillStyle = '#CFFBE2';
-      ctx.fillRect(0, yTop, CW, 4);
-
-      // Swaying grass blades
-      ctx.strokeStyle = '#3B7A57';
-      ctx.lineWidth = 2.5;
-      for (let gx = 18; gx < CW; gx += 46) {
-        const sway = Math.sin(clock * 3.5 + gx * 0.05) * 4;
-        ctx.beginPath();
-        ctx.moveTo(gx, yTop + 4);
-        ctx.quadraticCurveTo(gx + sway, yTop - 6, gx + sway * 1.4, yTop - 13);
-        ctx.stroke();
-      }
+      drawPerspectiveGround(ctx, CW, CH, yTop, clock, camX);
     };
 
-    const drawPlayer = (px: number, py: number, heightPx = 94) => {
+    const drawPlayer = (px: number, py: number, baseHeightPx = 94, depthScale = 1) => {
+      const heightPx = baseHeightPx * depthScale;
+
       // Boost afterimages
       for (const ai of afterimages) {
         const sp = charSpriteRef.current;
         if (!sp) continue;
         ctx.save();
-        ctx.globalAlpha = Math.max(0, ai.life * 0.35);
+        ctx.globalAlpha = Math.max(0, ai.life * 0.34);
         ctx.translate(ai.x, ai.y);
         ctx.scale(ai.facing, 1);
         const sw = sp instanceof HTMLCanvasElement ? sp.width : sp.naturalWidth;
@@ -926,32 +982,71 @@ export function CanvasGameStage({
       const sprite = charSpriteRef.current;
       ctx.save();
 
-      const shadowScale = level.id === 3 ? Math.max(0.35, 1 - (l3GroundY - py) / 230) : 1;
-      ctx.fillStyle = 'rgba(26, 28, 26, 0.3)';
+      // Grounded directional cast shadow (angled right-down away from upper-left sun)
+      const jumpLift = level.id === 3 ? Math.max(0, l3GroundY - py) : 0;
+      const shadowScale = (level.id === 3 ? Math.max(0.32, 1 - jumpLift / 230) : 1) * depthScale;
+      const shadowY = level.id === 3 ? l3GroundY + 5 : py + 4;
+      const shadowX = px + 8 + jumpLift * 0.14;
+      ctx.fillStyle = 'rgba(11, 31, 23, 0.24)';
       ctx.beginPath();
-      ctx.ellipse(px, py + 4, 25 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.ellipse(shadowX, shadowY + 2, 34 * shadowScale, 9 * shadowScale, 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(11, 31, 23, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(px, shadowY, 22 * shadowScale, 6.5 * shadowScale, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // Golden/mint power aura
       if (player.speedBoostTimer > 0 || (level.id === 3 && l3GotCount >= 3)) {
         const pulse = 1 + Math.sin(clock * 12) * 0.06;
-        ctx.strokeStyle = 'rgba(207, 251, 226, 0.92)';
-        ctx.fillStyle = 'rgba(207, 251, 226, 0.18)';
-        ctx.lineWidth = 4;
+        const auraGrad = ctx.createRadialGradient(
+          px,
+          py - heightPx * 0.48,
+          heightPx * 0.12,
+          px,
+          py - heightPx * 0.48,
+          heightPx * 0.62 * pulse
+        );
+        auraGrad.addColorStop(0, 'rgba(207, 251, 226, 0.38)');
+        auraGrad.addColorStop(1, 'rgba(207, 251, 226, 0)');
+        ctx.fillStyle = auraGrad;
         ctx.beginPath();
-        ctx.arc(px, py - heightPx * 0.48, heightPx * 0.56 * pulse, 0, Math.PI * 2);
+        ctx.arc(px, py - heightPx * 0.48, heightPx * 0.62 * pulse, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = 'rgba(207, 251, 226, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(px, py - heightPx * 0.48, heightPx * 0.54 * pulse, 0, Math.PI * 2);
         ctx.stroke();
       }
 
+      const wcSqueeze = level.id === 3 && l3WcUrgent && !l3WcDone && l3WcHidingTimer <= 0;
+      const wcHiding = level.id === 3 && l3WcHidingTimer > 0;
       const moving = Math.abs(player.vx) > 25 || Math.abs(player.vy) > 25;
-      const bob = moving ? Math.abs(Math.sin(player.walkPhase * 2)) * 8 : Math.sin(clock * 3) * 2.5;
-      const cheerJump = player.cheerTimer > 0 ? Math.abs(Math.sin(player.cheerTimer * 14)) * 13 : 0;
-      const tilt = moving ? Math.sin(player.walkPhase) * 0.065 : 0;
+      const bob = moving
+        ? Math.abs(Math.sin(player.walkPhase * 2)) * 8 * depthScale
+        : Math.sin(clock * 3) * 2.5;
+      const cheerJump = player.cheerTimer > 0 ? Math.abs(Math.sin(player.cheerTimer * 14)) * 14 : 0;
+      const squirmX = wcSqueeze ? Math.sin(clock * 28) * 3.8 : 0;
+      const crouchScaleY = wcSqueeze
+        ? 0.77 + Math.sin(clock * 20) * 0.035
+        : wcHiding
+          ? 0.56
+          : 1;
+      const crouchScaleX = wcSqueeze
+        ? 1.15 - Math.sin(clock * 20) * 0.03
+        : wcHiding
+          ? 1.18
+          : 1;
+      const tilt = wcSqueeze
+        ? Math.sin(clock * 14) * 0.1 + 0.08
+        : moving
+          ? Math.sin(player.walkPhase) * 0.065
+          : 0;
 
-      ctx.translate(px, py - bob - cheerJump);
+      ctx.translate(px + squirmX, py - bob - cheerJump + (wcHiding ? 10 : 0));
       ctx.rotate(tilt);
-      ctx.scale(player.facing * player.scaleX, player.scaleY);
+      ctx.scale(player.facing * player.scaleX * crouchScaleX, player.scaleY * crouchScaleY);
 
       if (sprite) {
         const sw = sprite instanceof HTMLCanvasElement ? sprite.width : sprite.naturalWidth;
@@ -967,49 +1062,143 @@ export function CanvasGameStage({
         ctx.fill();
       }
       ctx.restore();
+
+      // Comic sweat drops & pulsing WC thought bubble when she urgently needs the restroom
+      if (wcSqueeze) {
+        ctx.save();
+        const bx = px + squirmX;
+        const headY = py - heightPx * 0.78 - bob;
+
+        // Animated cartoon sweat droplets
+        for (let i = 0; i < 2; i++) {
+          const phase = (clock * 2.4 + i * 0.5) % 1;
+          const side = i === 0 ? -1 : 1;
+          const sx = bx + side * (18 + phase * 12);
+          const sy = headY + 4 + phase * 16;
+          ctx.globalAlpha = 1 - phase;
+          ctx.fillStyle = '#38BDF8';
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 3.2, 5.2, side * 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Bouncy comic thought bubble above her head
+        const bubbleY = headY - 34 + Math.sin(clock * 8) * 3;
+        ctx.fillStyle = 'rgba(255,255,255,0.97)';
+        ctx.strokeStyle = '#E76F51';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(bx + 10, bubbleY + 21, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(bx + 16, bubbleY + 13, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        drawRoundedRectPath(ctx, bx - 22, bubbleY - 16, 62, 30, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '800 13px "Red Hat Text", sans-serif';
+        ctx.fillStyle = '#BA1A1A';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('WC!', bx + 9, bubbleY - 4);
+
+        // Tiny pulsing urgency bar inside thought bubble
+        const barW = 42;
+        const barPulse = 0.65 + 0.35 * Math.abs(Math.sin(clock * 9));
+        drawRoundedRectPath(ctx, bx - 12, bubbleY + 5, barW, 4, 2);
+        ctx.fillStyle = '#FECACA';
+        ctx.fill();
+        drawRoundedRectPath(ctx, bx - 12, bubbleY + 5, barW * barPulse, 4, 2);
+        ctx.fillStyle = '#DC2626';
+        ctx.fill();
+        ctx.restore();
+      }
     };
 
-    const drawFlag = (x: number, y: number, active: boolean, label?: string) => {
+    const drawFlag = (x: number, y: number, active: boolean, label?: string, scale = 1) => {
       ctx.save();
-      // Glowing halo when ready
-      if (active) {
-        const halo = 26 + Math.sin(clock * 6) * 6;
-        ctx.fillStyle = 'rgba(207, 251, 226, 0.35)';
-        ctx.beginPath();
-        ctx.arc(x, y - 62, halo, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.strokeStyle = '#1F2937';
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y - 88);
-      ctx.stroke();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
 
-      const wave = Math.sin(clock * 6) * 5;
-      ctx.fillStyle = active ? '#1B4332' : '#E76F51';
+      // Grounded dirt/stone mound + angled cast shadow
+      ctx.fillStyle = 'rgba(11, 31, 23, 0.3)';
       ctx.beginPath();
-      ctx.moveTo(x, y - 88);
-      ctx.lineTo(x + 54, y - 70 + wave);
-      ctx.lineTo(x, y - 50);
-      ctx.closePath();
+      ctx.ellipse(20, 4, 28, 7, 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2A5B40';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 16, 6, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      // Glowing beacon halo when ready
+      if (active) {
+        const halo = 28 + Math.sin(clock * 6) * 7;
+        const beacon = ctx.createRadialGradient(0, -64, 6, 0, -64, halo + 16);
+        beacon.addColorStop(0, 'rgba(207, 251, 226, 0.55)');
+        beacon.addColorStop(1, 'rgba(207, 251, 226, 0)');
+        ctx.fillStyle = beacon;
+        ctx.beginPath();
+        ctx.arc(0, -64, halo + 16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // 3D cylindrical pole with sunlit edge
+      ctx.strokeStyle = '#1F2937';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 2);
+      ctx.lineTo(0, -90);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-1.5, 0);
+      ctx.lineTo(-1.5, -88);
+      ctx.stroke();
+
+      const wave = Math.sin(clock * 6) * 6;
+      const flagGrad = ctx.createLinearGradient(0, -90, 56, -50);
+      if (active) {
+        flagGrad.addColorStop(0, '#276749');
+        flagGrad.addColorStop(1, '#1B4332');
+      } else {
+        flagGrad.addColorStop(0, '#F4845F');
+        flagGrad.addColorStop(1, '#E76F51');
+      }
+      ctx.fillStyle = flagGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, -90);
+      ctx.quadraticCurveTo(28, -82 + wave * 0.6, 56, -72 + wave);
+      ctx.quadraticCurveTo(28, -58 + wave * 0.5, 0, -50);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Glossy brass/mint finial orb
       ctx.fillStyle = '#CFFBE2';
       ctx.beginPath();
-      ctx.arc(x, y - 90, 5.5, 0, Math.PI * 2);
+      ctx.arc(0, -92, 6, 0, Math.PI * 2);
       ctx.fill();
 
       if (label) {
         ctx.font = '700 13px "Instrument Sans", sans-serif';
         const tw = ctx.measureText(label).width;
-        drawRoundedRect(ctx, x - tw / 2 - 11, y - 122, tw + 22, 24, 12);
-        ctx.fillStyle = 'rgba(255,255,255,0.96)';
+        ctx.fillStyle = 'rgba(11, 31, 23, 0.2)';
+        drawRoundedRectPath(ctx, -tw / 2 - 11, -121, tw + 22, 24, 12);
+        ctx.fill();
+        drawRoundedRectPath(ctx, -tw / 2 - 11, -124, tw + 22, 24, 12);
+        ctx.fillStyle = 'rgba(255,255,255,0.97)';
         ctx.fill();
         ctx.fillStyle = '#1B4332';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, x, y - 110);
+        ctx.fillText(label, 0, -112);
       }
       ctx.restore();
     };
@@ -1022,45 +1211,94 @@ export function CanvasGameStage({
       fg: string,
       icon: VectorIconKind,
       bobOffset = 0,
-      radius = 24
+      baseRadius = 24,
+      depthScale = 1
     ) => {
-      const by = y + Math.sin(clock * 4 + bobOffset) * 5;
+      const radius = baseRadius * depthScale;
+      const by = y + Math.sin(clock * 4 + bobOffset) * 5.5 * depthScale;
       ctx.save();
-      // Pulsing outer glow ring
+
+      // Pulsing outer depth ring
       const pulse = 1 + Math.sin(clock * 5 + bobOffset) * 0.12;
       ctx.strokeStyle = bg;
-      ctx.globalAlpha = 0.28;
-      ctx.lineWidth = 4;
+      ctx.globalAlpha = 0.26;
+      ctx.lineWidth = 3.5 * depthScale;
       ctx.beginPath();
-      ctx.arc(x, by, radius * pulse + 6, 0, Math.PI * 2);
+      ctx.arc(x, by, radius * pulse + 6 * depthScale, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      ctx.fillStyle = 'rgba(26,28,26,0.2)';
+      // Grounded directional elliptical shadow beneath floating badge
+      ctx.fillStyle = 'rgba(11, 31, 23, 0.26)';
       ctx.beginPath();
-      ctx.ellipse(x, y + radius + 9, radius * 0.72, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        x + 4 * depthScale,
+        y + radius + 11 * depthScale,
+        radius * 0.78,
+        5.5 * depthScale,
+        0,
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
 
-      ctx.fillStyle = bg;
+      // 3D extruded bottom coin thickness rim
+      const thickness = Math.max(4, 6 * depthScale);
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.38)';
+      ctx.beginPath();
+      ctx.arc(x, by + thickness, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Shaded radial coin face
+      const coinGrad = ctx.createRadialGradient(
+        x - radius * 0.32,
+        by - radius * 0.34,
+        radius * 0.12,
+        x,
+        by,
+        radius
+      );
+      coinGrad.addColorStop(0, bg);
+      coinGrad.addColorStop(1, bg);
+      ctx.fillStyle = coinGrad;
       ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3 * depthScale;
       ctx.beginPath();
       ctx.arc(x, by, radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
+      // Glossy top-left specular crescent highlight for tactile 3D sheen
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(
+        x - radius * 0.2,
+        by - radius * 0.34,
+        radius * 0.56,
+        radius * 0.32,
+        -0.35,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
       drawVectorIcon(ctx, icon, x, by, radius * 0.62, '#FFFFFF');
 
       if (label) {
-        ctx.font = '700 12px "Instrument Sans", sans-serif';
+        ctx.font = `700 ${Math.max(10, Math.round(12 * depthScale))}px "Instrument Sans", sans-serif`;
         const tw = ctx.measureText(label).width;
-        drawRoundedRect(ctx, x - tw / 2 - 9, by - radius - 26, tw + 18, 20, 10);
-        ctx.fillStyle = 'rgba(255,255,255,0.96)';
+        const padX = 9 * depthScale;
+        const lh = 20 * depthScale;
+        ctx.fillStyle = 'rgba(11, 31, 23, 0.18)';
+        drawRoundedRectPath(ctx, x - tw / 2 - padX, by - radius - lh - 4, tw + padX * 2, lh, lh / 2);
+        ctx.fill();
+        drawRoundedRectPath(ctx, x - tw / 2 - padX, by - radius - lh - 6, tw + padX * 2, lh, lh / 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.97)';
         ctx.fill();
         ctx.fillStyle = fg;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, x, by - radius - 16);
+        ctx.fillText(label, x, by - radius - lh / 2 - 6);
       }
       ctx.restore();
     };
@@ -1111,6 +1349,9 @@ export function CanvasGameStage({
         if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
         if (player.cheerTimer > 0) player.cheerTimer = Math.max(0, player.cheerTimer - dt);
         if (l7Cooldown > 0) l7Cooldown = Math.max(0, l7Cooldown - dt);
+        if (ovationTimer > 0) {
+          ovationTimer = Math.max(0, ovationTimer - dt);
+        }
         if (comboTimer > 0) {
           comboTimer = Math.max(0, comboTimer - dt);
           if (comboTimer === 0 && combo > 1) {
@@ -1176,7 +1417,8 @@ export function CanvasGameStage({
             if (!player.onGround && player.vy > 180) {
               player.scaleX = 1.18;
               player.scaleY = 0.84;
-              spawnBurst(player.x, l3GroundY + 3, 6, ['#F8F9FA', '#DDE4DE'], 70, 140);
+              camDip = Math.min(7, player.vy / 85);
+              spawnBurst(player.x, l3GroundY + 3, 7, ['#F8F9FA', '#DDE4DE', '#CFFBE2'], 80, 140);
             }
             player.y = l3GroundY;
             player.vy = 0;
@@ -1342,6 +1584,93 @@ export function CanvasGameStage({
         }
 
         if (level.id === 3) {
+          // Trigger the hilarious restroom urgency shortly after starting Level 3
+          if (!l3WcTriggered && !l3WcDone && clock > 1.4) {
+            l3WcTriggered = true;
+            l3WcUrgent = true;
+            spawnFloat(player.x, player.y - 108, 'უი... საპირფარეშო!', '#BA1A1A', 1.05);
+            setStatusLabel('იპოვე სწორი სპოტი WC-სთვის! (ხის უკან)');
+          }
+
+          if (l3WrongSpot.cooldown > 0) {
+            l3WrongSpot.cooldown = Math.max(0, l3WrongSpot.cooldown - dt);
+          }
+
+          // Currently hiding behind the pine bush for comedic relief beat
+          if (l3WcHidingTimer > 0) {
+            l3WcHidingTimer -= dt;
+            l3WcRustle += dt * 26;
+            player.x += (l3RightSpot.x - player.x) * Math.min(1, dt * 12);
+            player.vx = 0;
+            if (Math.random() < 0.35) {
+              particles.push({
+                x: l3RightSpot.x + (Math.random() - 0.5) * 44,
+                y: l3GroundY - 26 - Math.random() * 24,
+                vx: (Math.random() - 0.5) * 85,
+                vy: -40 - Math.random() * 65,
+                life: 0,
+                maxLife: 0.45,
+                size: 5 + Math.random() * 4,
+                color: Math.random() > 0.4 ? '#276749' : '#4B9169',
+                gravity: 220,
+                shape: 'circle',
+                rot: Math.random() * Math.PI,
+                vrot: 6,
+              });
+            }
+            if (l3WcHidingTimer <= 0) {
+              l3WcDone = true;
+              l3WcUrgent = false;
+              player.cheerTimer = 0.85;
+              player.scaleX = 0.86;
+              player.scaleY = 1.2;
+              const c = bumpCombo();
+              const bonus = 80;
+              onAwardRef.current(bonus, 'combo', c);
+              spawnRing(l3RightSpot.x, l3GroundY - 38, 92, '#CFFBE2');
+              spawnBurst(
+                l3RightSpot.x,
+                l3GroundY - 40,
+                22,
+                ['#1B4332', '#CFFBE2', '#F4A261', '#FFFFFF'],
+                200,
+                160,
+                'star'
+              );
+              spawnFloat(l3RightSpot.x, l3GroundY - 102, 'აუფ, შვება! +80', '#1B4332', 1.2);
+              setStatusLabel(`შვება! +80 · მზადაა ${l3GotCount}/3 — ადი დროშამდე!`);
+            }
+          }
+
+          // Wrong spot (open trail!) — playful rejection + hint toward the secluded bush
+          if (
+            l3WcUrgent &&
+            !l3WcDone &&
+            l3WcHidingTimer <= 0 &&
+            l3WrongSpot.cooldown <= 0 &&
+            Math.abs(player.x - l3WrongSpot.x) < 36 &&
+            player.y > l3GroundY - 26
+          ) {
+            l3WrongSpot.cooldown = 1.3;
+            triggerShake(0.2, 5);
+            onAwardRef.current(0, 'alt');
+            spawnFloat(l3WrongSpot.x, l3GroundY - 94, 'აქ ხალხია! ხის უკან →', '#BA1A1A', 1.05);
+            setStatusLabel('არა, ღია ბილიკია! იპოვე ხე · WC');
+          }
+
+          // Right spot (secluded pine bush!) — starts comedic rustling hide sequence
+          if (
+            l3WcUrgent &&
+            !l3WcDone &&
+            l3WcHidingTimer <= 0 &&
+            Math.abs(player.x - l3RightSpot.x) < 42 &&
+            player.y > l3GroundY - 28
+          ) {
+            l3WcHidingTimer = 0.85;
+            l3WcRustle = 0;
+            spawnFloat(l3RightSpot.x, l3GroundY - 92, 'სწორი სპოტი! ...', '#1B4332', 1.05);
+          }
+
           for (const ob of l3Obstacles) {
             if (
               player.invulnTimer <= 0 &&
@@ -1372,7 +1701,7 @@ export function CanvasGameStage({
             }
           }
           if (player.x >= l3Flag.x - 38) {
-            markWin('მწვერვალი დაპყრობილია!', `გააქტიურდა ${l3GotCount}/3 გადაწყვეტა`, 110);
+            markWin('მწვერვალი დაპყრობილია!', `გააქტიურდა ${l3GotCount}/3 გადაწყვეტა${l3WcDone ? ' · WC ✓' : ''}`, 110);
           }
         }
 
@@ -1550,6 +1879,12 @@ export function CanvasGameStage({
           f.y += f.vy * dt;
           if (f.life >= f.maxLife) floats.splice(i, 1);
         }
+        // Smooth damped 2.5D camera follow & landing dip recovery
+        const targetCamX = (player.x - CW / 2) / (CW / 2);
+        const targetCamY = (player.y - CH * 0.56) / (CH / 2);
+        camX += (targetCamX - camX) * Math.min(1, dt * 4.5);
+        camY += (targetCamY - camY) * Math.min(1, dt * 4.5);
+        camDip *= Math.max(0, 1 - dt * 10);
       }
 
       // --- RENDER SCENE ---
@@ -1557,65 +1892,130 @@ export function CanvasGameStage({
       if (shakeTimer > 0) {
         ctx.translate(
           (Math.random() - 0.5) * shakePower * 2,
-          (Math.random() - 0.5) * shakePower * 2
+          (Math.random() - 0.5) * shakePower * 2 + camDip
         );
+      } else if (camDip > 0.1) {
+        ctx.translate(0, camDip);
       }
 
       drawBackground();
 
       if (level.id === 1) {
+        drawOpenTerrainFloor(ctx, CW, CH, camX, 275);
+
+        // Soft glowing trail ribbon leading from start to summit flag
         ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = l1Compass.got ? 'rgba(207, 251, 226, 0.45)' : 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = l1Compass.got ? 22 : 16;
+        ctx.beginPath();
+        ctx.moveTo(140, 355);
+        ctx.quadraticCurveTo(460, 415, l1Goal.x, l1Goal.y + 45);
+        ctx.stroke();
+
         ctx.setLineDash([12, 10]);
         ctx.lineDashOffset = -clock * 28;
-        ctx.strokeStyle = l1Compass.got ? '#1B4332' : 'rgba(255,255,255,0.65)';
-        ctx.lineWidth = l1Compass.got ? 6 : 4;
+        ctx.strokeStyle = l1Compass.got ? '#1B4332' : 'rgba(255,255,255,0.78)';
+        ctx.lineWidth = l1Compass.got ? 5 : 3.5;
         ctx.beginPath();
         ctx.moveTo(140, 355);
         ctx.quadraticCurveTo(460, 415, l1Goal.x, l1Goal.y + 45);
         ctx.stroke();
         ctx.restore();
 
-        // Painted wooden crossroads traps
-        for (const f of l1Fakes) {
-          ctx.save();
-          ctx.translate(f.x, f.y);
-          ctx.rotate(Math.sin(f.tilt * 20) * f.tilt);
-          ctx.fillStyle = '#5C4033';
-          ctx.fillRect(-4, 0, 8, 56);
-          ctx.restore();
-          drawRichBadge(
-            f.x,
-            f.y,
-            f.label,
-            f.hit ? '#BA1A1A' : '#E76F51',
-            f.hit ? '#BA1A1A' : '#621100',
-            'warn',
-            f.x,
-            23
-          );
-        }
-        if (!l1Compass.got) {
-          drawRichBadge(
-            l1Compass.x,
-            l1Compass.y,
-            'სწორი კომპასი',
-            '#1B4332',
-            '#1B4332',
-            'compass',
-            2.2,
-            25
-          );
-        }
-        drawFlag(l1Goal.x, l1Goal.y + 45, l1Compass.got || completed, 'მწვერვალი');
+        // Depth-sorted 2.5D scene objects + player!
+        const l1Entities: { y: number; draw: () => void }[] = [];
 
-        // Soft volumetric fog clouds
+        for (const f of l1Fakes) {
+          l1Entities.push({
+            y: f.y + 54,
+            draw: () => {
+              const ds = getDepthScale(f.y + 54);
+              ctx.save();
+              ctx.translate(f.x, f.y + 54);
+              // Grounded cast shadow
+              ctx.fillStyle = 'rgba(11, 31, 23, 0.28)';
+              ctx.beginPath();
+              ctx.ellipse(14 * ds, 2, 22 * ds, 6 * ds, 0.1, 0, Math.PI * 2);
+              ctx.fill();
+              // 3D wooden crossroads post
+              ctx.rotate(Math.sin(f.tilt * 20) * f.tilt);
+              ctx.fillStyle = '#4A3226';
+              ctx.fillRect(-5 * ds, -56 * ds, 10 * ds, 58 * ds);
+              ctx.fillStyle = '#755341';
+              ctx.fillRect(-5 * ds, -56 * ds, 4 * ds, 58 * ds);
+              // Stone base mound
+              ctx.fillStyle = '#2A5B40';
+              ctx.beginPath();
+              ctx.ellipse(0, 1, 13 * ds, 4.5 * ds, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+
+              drawRichBadge(
+                f.x,
+                f.y,
+                f.label,
+                f.hit ? '#BA1A1A' : '#E76F51',
+                f.hit ? '#BA1A1A' : '#621100',
+                'warn',
+                f.x,
+                23,
+                ds
+              );
+            },
+          });
+        }
+
         if (!l1Compass.got) {
-          ctx.fillStyle = 'rgba(248, 249, 250, 0.52)';
-          for (let i = 0; i < 5; i++) {
-            const fx = ((i * 250 + clock * 26) % (CW + 260)) - 130;
-            const fy = 115 + (i % 3) * 90;
+          l1Entities.push({
+            y: l1Compass.y,
+            draw: () =>
+              drawRichBadge(
+                l1Compass.x,
+                l1Compass.y,
+                'სწორი კომპასი',
+                '#1B4332',
+                '#1B4332',
+                'compass',
+                2.2,
+                25,
+                getDepthScale(l1Compass.y)
+              ),
+          });
+        }
+
+        l1Entities.push({
+          y: l1Goal.y + 45,
+          draw: () =>
+            drawFlag(
+              l1Goal.x,
+              l1Goal.y + 45,
+              l1Compass.got || completed,
+              'მწვერვალი',
+              getDepthScale(l1Goal.y + 45)
+            ),
+        });
+
+        l1Entities.push({
+          y: player.y,
+          draw: () => drawPlayer(player.x, player.y, 94, getDepthScale(player.y)),
+        });
+
+        l1Entities.sort((a, b) => a.y - b.y);
+        for (const e of l1Entities) e.draw();
+
+        // Soft volumetric fog layers drifting at different depths
+        if (!l1Compass.got) {
+          for (let i = 0; i < 6; i++) {
+            const speed = 18 + (i % 3) * 12;
+            const fx = ((i * 220 + clock * speed - camX * (18 + (i % 2) * 18)) % (CW + 320)) - 160;
+            const fy = 110 + (i % 3) * 96;
+            const fogGrad = ctx.createRadialGradient(fx, fy, 12, fx, fy, 130);
+            fogGrad.addColorStop(0, 'rgba(248, 249, 250, 0.56)');
+            fogGrad.addColorStop(1, 'rgba(248, 249, 250, 0)');
+            ctx.fillStyle = fogGrad;
             ctx.beginPath();
-            ctx.ellipse(fx, fy, 125, 44, 0, 0, Math.PI * 2);
+            ctx.ellipse(fx, fy, 145, 52, 0, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -1623,125 +2023,384 @@ export function CanvasGameStage({
           { label: 'კომპასი', got: l1Compass.got },
           { label: 'მწვერვალი', got: completed },
         ]);
-        drawPlayer(player.x, player.y, 94);
       }
 
       if (level.id === 2) {
+        drawOpenTerrainFloor(ctx, CW, CH, camX, 270);
+
+        // Glowing trail breadcrumbs connecting the 3 clues
+        ctx.save();
+        ctx.setLineDash([8, 10]);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y - 24);
+        for (const c of l2Clues) {
+          if (!c.got) ctx.lineTo(c.x, c.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
         for (const st of l2Stars) {
           if (st.got) continue;
+          const ds = getDepthScale(st.y);
           const sy = st.y + Math.sin(clock * 5 + st.x) * 4;
-          drawVectorIcon(ctx, 'star', st.x, sy, 15, '#F4A261');
+          drawVectorIcon(ctx, 'star', st.x, sy, 15 * ds, '#F4A261');
         }
-        // Textured moving boulder
-        ctx.save();
-        ctx.translate(l2Rock.x, l2Rock.y);
-        ctx.rotate(l2Rock.rot);
-        ctx.fillStyle = '#454745';
-        ctx.beginPath();
-        ctx.arc(0, 0, 21, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        ctx.fillStyle = '#6B7280';
-        ctx.beginPath();
-        ctx.arc(-5, -5, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+
+        // Depth-sorted 2.5D rock + clues + player
+        const l2Entities: { y: number; draw: () => void }[] = [
+          {
+            y: l2Rock.y,
+            draw: () => {
+              const ds = getDepthScale(l2Rock.y);
+              ctx.save();
+              // Cast ground shadow
+              ctx.fillStyle = 'rgba(11, 31, 23, 0.3)';
+              ctx.beginPath();
+              ctx.ellipse(l2Rock.x + 6, l2Rock.y + 22 * ds, 22 * ds, 6 * ds, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.translate(l2Rock.x, l2Rock.y);
+              ctx.rotate(l2Rock.rot);
+              ctx.scale(ds, ds);
+              // Faceted shaded boulder
+              ctx.beginPath();
+              for (let i = 0; i < 8; i++) {
+                const a = (Math.PI * 2 * i) / 8;
+                const rad = i % 2 === 0 ? 23 : 19;
+                if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+              }
+              ctx.closePath();
+              ctx.fillStyle = '#334155';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+              ctx.lineWidth = 2.2;
+              ctx.stroke();
+              ctx.fillStyle = '#64748B';
+              ctx.beginPath();
+              ctx.moveTo(-14, -10);
+              ctx.lineTo(4, -18);
+              ctx.lineTo(10, -2);
+              ctx.lineTo(-6, 4);
+              ctx.closePath();
+              ctx.fill();
+              ctx.restore();
+            },
+          },
+          {
+            y: player.y,
+            draw: () => drawPlayer(player.x, player.y, 94, getDepthScale(player.y)),
+          },
+        ];
 
         for (const c of l2Clues) {
           if (!c.got) {
-            drawRichBadge(c.x, c.y, c.label, c.color, c.color, c.icon, c.x * 0.01, 26);
+            l2Entities.push({
+              y: c.y,
+              draw: () =>
+                drawRichBadge(
+                  c.x,
+                  c.y,
+                  c.label,
+                  c.color,
+                  c.color,
+                  c.icon,
+                  c.x * 0.01,
+                  26,
+                  getDepthScale(c.y)
+                ),
+            });
           }
         }
+        l2Entities.sort((a, b) => a.y - b.y);
+        for (const e of l2Entities) e.draw();
+
         drawChecklistHUD(l2Clues.map((c) => ({ label: c.label, got: c.got })));
-        drawPlayer(player.x, player.y, 94);
       }
 
       if (level.id === 3) {
         drawGroundStrip(l3GroundY + 2);
 
-        for (const ob of l3Obstacles) {
-          ctx.fillStyle = '#374151';
-          drawRoundedRect(ctx, ob.x, l3GroundY - ob.h + 4, ob.w, ob.h, 13);
+        // Decoy wrong WC spot: open trail (too public!)
+        if (!l3WcDone) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(186, 26, 26, 0.75)';
+          ctx.fillStyle = 'rgba(254, 202, 202, 0.28)';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          ctx.ellipse(l3WrongSpot.x, l3GroundY + 3, 36, 9, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#E5E7EB';
-          ctx.lineWidth = 2.5;
           ctx.stroke();
-          drawVectorIcon(ctx, 'warn', ob.x + ob.w / 2, l3GroundY - ob.h / 2 + 4, 12, '#F4A261');
+          ctx.setLineDash([]);
+
+          ctx.font = '700 11px "Instrument Sans", sans-serif';
+          const badTxt = 'ღია ბილიკი ✕';
+          const btw = ctx.measureText(badTxt).width;
+          drawRoundedRectPath(ctx, l3WrongSpot.x - btw / 2 - 8, l3GroundY - 28, btw + 16, 18, 9);
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.fill();
+          ctx.fillStyle = '#BA1A1A';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badTxt, l3WrongSpot.x, l3GroundY - 19);
+          ctx.restore();
+        }
+
+        // Right secluded WC spot glow ring behind bush
+        const drawRightBush = (frontLayer: boolean) => {
+          const wobble = l3WcHidingTimer > 0 ? Math.sin(l3WcRustle) * 4.5 : 0;
+          const bx = l3RightSpot.x;
+          const by = l3GroundY + 4;
+          ctx.save();
+          if (!frontLayer) {
+            // Beckoning emerald halo ring when urgent
+            if (l3WcUrgent && !l3WcDone) {
+              const pulse = 1 + Math.sin(clock * 6) * 0.1;
+              ctx.strokeStyle = 'rgba(207, 251, 226, 0.9)';
+              ctx.fillStyle = 'rgba(207, 251, 226, 0.26)';
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.ellipse(bx, by, 52 * pulse, 13 * pulse, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+            // Grounded cast shadow
+            ctx.fillStyle = 'rgba(11, 31, 23, 0.34)';
+            ctx.beginPath();
+            ctx.ellipse(bx + 10, by + 3, 46, 10, 0.08, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Wooden WC mini-sign beside bush
+            ctx.fillStyle = '#4A3226';
+            ctx.fillRect(bx + 30, by - 66, 6, 66);
+            drawRoundedRectPath(ctx, bx + 12, by - 82, 42, 22, 6);
+            ctx.fillStyle = l3WcDone ? '#1B4332' : '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = l3WcDone ? '#CFFBE2' : '#1B4332';
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+            ctx.font = '800 11px "Red Hat Text", sans-serif';
+            ctx.fillStyle = l3WcDone ? '#CFFBE2' : '#1B4332';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(l3WcDone ? '✓ WC' : 'WC', bx + 33, by - 71);
+          }
+
+          if (frontLayer) {
+            ctx.translate(bx + wobble, by);
+            // Layered 3D cozy pine bush cluster hiding the hiker!
+            const puffs = [
+              { x: -24, y: -18, r: 22, c: '#1B4332' },
+              { x: 22, y: -18, r: 22, c: '#1E4D39' },
+              { x: 0, y: -32, r: 26, c: '#276749' },
+              { x: -12, y: -12, r: 19, c: '#2F855A' },
+              { x: 14, y: -12, r: 19, c: '#38A169' },
+            ];
+            for (const p of puffs) {
+              ctx.fillStyle = p.c;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            // Sunlit top-left highlights on bush foliage
+            ctx.fillStyle = 'rgba(207, 251, 226, 0.28)';
+            ctx.beginPath();
+            ctx.arc(-8, -38, 12, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Comic "..." bubble while rustling inside
+            if (l3WcHidingTimer > 0) {
+              drawRoundedRectPath(ctx, -22, -104, 44, 22, 11);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fill();
+              ctx.strokeStyle = '#1B4332';
+              ctx.lineWidth = 2;
+              ctx.stroke();
+              ctx.font = '800 13px "Source Code Pro", monospace';
+              ctx.fillStyle = '#1B4332';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              const dots = '.'.repeat(1 + (Math.floor(clock * 8) % 3));
+              ctx.fillText(dots, 0, -93);
+            } else if (l3WcUrgent && !l3WcDone) {
+              const floatY = -98 + Math.sin(clock * 6) * 5;
+              const lbl = 'სწორი სპოტი +80';
+              ctx.font = '700 11px "Instrument Sans", sans-serif';
+              const tw = ctx.measureText(lbl).width;
+              drawRoundedRectPath(ctx, -tw / 2 - 9, floatY - 10, tw + 18, 20, 10);
+              ctx.fillStyle = '#1B4332';
+              ctx.fill();
+              ctx.fillStyle = '#CFFBE2';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(lbl, 0, floatY);
+            }
+          }
+          ctx.restore();
+        };
+
+        drawRightBush(false);
+
+        for (const ob of l3Obstacles) {
+          drawFacetedRock(ctx, ob.x, l3GroundY + 4, ob.w, ob.h);
+          drawVectorIcon(ctx, 'warn', ob.x + ob.w / 2, l3GroundY - ob.h / 2 + 8, 12, '#F4A261');
         }
 
         for (const pk of l3Pickups) {
           if (!pk.got) {
-            drawRichBadge(pk.x, pk.y, pk.label, '#E76F51', '#1B4332', pk.icon, pk.x * 0.02, 23);
+            drawRichBadge(pk.x, pk.y, pk.label, '#E76F51', '#1B4332', pk.icon, pk.x * 0.02, 23, 1.02);
           }
         }
         drawFlag(l3Flag.x, l3Flag.y + 4, completed, 'მწვერვალი');
-        drawChecklistHUD(l3Pickups.map((p) => ({ label: p.label, got: p.got })));
-        drawPlayer(player.x, player.y, 92);
+
+        // Draw hiker behind bush while hiding, or in front otherwise!
+        if (l3WcHidingTimer > 0) {
+          drawPlayer(player.x, player.y, 92, 1.02);
+          drawRightBush(true);
+        } else {
+          drawRightBush(true);
+          drawPlayer(player.x, player.y, 92, 1.02);
+        }
+
+        drawChecklistHUD([
+          ...l3Pickups.map((p) => ({ label: p.label, got: p.got })),
+          { label: 'WC სპოტი', got: l3WcDone },
+        ]);
       }
 
       if (level.id === 4) {
-        const laneYs = [195, 265, 345];
-        laneYs.forEach((ly, i) => {
-          ctx.fillStyle = i === 2 ? 'rgba(207, 251, 226, 0.5)' : 'rgba(255, 255, 255, 0.28)';
-          drawRoundedRect(ctx, 64, ly - 32, CW - 128, 54, 14);
+        // 3D perspective race lanes converging softly toward the horizon
+        const lanes = [
+          { y: 195, h: 46, inset: 86, isHero: false },
+          { y: 265, h: 52, inset: 70, isHero: false },
+          { y: 345, h: 60, inset: 50, isHero: true },
+        ];
+        lanes.forEach((lane) => {
+          ctx.save();
+          // Ground depth shelf beneath each lane
+          drawRoundedRectPath(ctx, lane.inset, lane.y - lane.h / 2 + 7, CW - lane.inset * 2, lane.h, 14);
+          ctx.fillStyle = lane.isHero ? 'rgba(18, 46, 34, 0.35)' : 'rgba(18, 46, 34, 0.16)';
           ctx.fill();
-          ctx.strokeStyle = i === 2 ? '#1B4332' : 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = i === 2 ? 2.5 : 1.5;
+
+          // Main lane surface
+          const laneGrad = ctx.createLinearGradient(0, lane.y - lane.h / 2, 0, lane.y + lane.h / 2);
+          if (lane.isHero) {
+            laneGrad.addColorStop(0, 'rgba(207, 251, 226, 0.72)');
+            laneGrad.addColorStop(1, 'rgba(164, 236, 198, 0.56)');
+          } else {
+            laneGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+            laneGrad.addColorStop(1, 'rgba(226, 232, 240, 0.3)');
+          }
+          drawRoundedRectPath(ctx, lane.inset, lane.y - lane.h / 2, CW - lane.inset * 2, lane.h, 14);
+          ctx.fillStyle = laneGrad;
+          ctx.fill();
+          ctx.strokeStyle = lane.isHero ? '#1B4332' : 'rgba(255,255,255,0.58)';
+          ctx.lineWidth = lane.isHero ? 3 : 1.5;
           ctx.stroke();
+
+          // Scrolling lane speed dashes
+          ctx.setLineDash([14, 16]);
+          ctx.lineDashOffset = lane.isHero && player.speedBoostTimer > 0 ? clock * 140 : clock * 26;
+          ctx.strokeStyle = lane.isHero ? 'rgba(27,67,50,0.35)' : 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(lane.inset + 18, lane.y);
+          ctx.lineTo(CW - lane.inset - 18, lane.y);
+          ctx.stroke();
+          ctx.restore();
         });
 
+        // 3D checkered finish arch gate
+        ctx.save();
+        ctx.fillStyle = 'rgba(11, 31, 23, 0.25)';
+        ctx.fillRect(l4FinishX + 6, 160, 26, 224);
         for (let r = 0; r < 14; r++) {
           ctx.fillStyle = r % 2 === 0 ? '#FFFFFF' : '#1B4332';
-          ctx.fillRect(l4FinishX, 160 + r * 16, 12, 16);
+          ctx.fillRect(l4FinishX, 158 + r * 16, 12, 16);
           ctx.fillStyle = r % 2 === 1 ? '#FFFFFF' : '#1B4332';
-          ctx.fillRect(l4FinishX + 12, 160 + r * 16, 12, 16);
+          ctx.fillRect(l4FinishX + 12, 158 + r * 16, 12, 16);
         }
+        // Top finish banner crossbar
+        drawRoundedRectPath(ctx, l4FinishX - 18, 134, 60, 24, 8);
+        ctx.fillStyle = '#1B4332';
+        ctx.fill();
+        ctx.font = '700 11px "Instrument Sans", sans-serif';
+        ctx.fillStyle = '#CFFBE2';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ფინიში', l4FinishX + 12, 146);
+        ctx.restore();
 
-        // Compute live race rank!
+        // Compute live race rank & render depth-scaled rivals
         let rank = 1;
-        for (const r of l4Rivals) {
+        l4Rivals.forEach((r, idx) => {
           if (r.x > player.x) rank++;
+          const rs = 0.86 + idx * 0.08;
           const hop = Math.abs(Math.sin(clock * 8 + r.y)) * 4;
+          ctx.fillStyle = 'rgba(11, 31, 23, 0.22)';
+          ctx.beginPath();
+          ctx.ellipse(r.x + 3, r.y + 15 * rs, 18 * rs, 5 * rs, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = r.color;
+          ctx.beginPath();
+          ctx.arc(r.x, r.y - 2 - hop, 19 * rs, 0, Math.PI * 2);
+          ctx.fill();
+
           ctx.fillStyle = r.color;
           ctx.strokeStyle = '#FFFFFF';
           ctx.lineWidth = 2.5;
           ctx.beginPath();
-          ctx.arc(r.x, r.y - 6 - hop, 19, 0, Math.PI * 2);
+          ctx.arc(r.x, r.y - 6 - hop, 19 * rs, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
+
           ctx.font = '700 12px "Instrument Sans", sans-serif';
           ctx.fillStyle = '#1F2937';
           ctx.textAlign = 'center';
-          ctx.fillText(r.label, r.x, r.y - 32);
-        }
+          ctx.fillText(r.label, r.x, r.y - 32 * rs);
+        });
 
         for (const b of l4Boosts) {
           if (!b.got) {
-            drawRichBadge(b.x, b.y - 8, 'ბუსტი', '#E76F51', '#1B4332', 'bolt', b.x, 19);
+            drawRichBadge(b.x, b.y - 8, 'ბუსტი', '#E76F51', '#1B4332', 'bolt', b.x, 19, 1.06);
           }
         }
         drawChecklistHUD([{ label: `ადგილი: ${rank}/3`, got: rank === 1 }]);
-        drawPlayer(player.x, player.y + 8, 88);
+        drawPlayer(player.x, player.y + 10, 90, 1.08);
       }
 
       if (level.id === 5) {
-        // Magnetic pull indicator lines
+        drawOpenTerrainFloor(ctx, CW, CH, camX, 270);
+
+        // Magnetic pull radius floor ring around player
+        ctx.save();
+        ctx.strokeStyle = 'rgba(207, 251, 226, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(player.x, player.y - 4, 128, 42, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Magnetic curved pull indicator arcs
         for (const t of l5Tokens) {
           const dist = Math.hypot(player.x - t.x, player.y - 36 - t.y);
           if (dist < 145) {
             ctx.save();
-            ctx.strokeStyle = 'rgba(207, 251, 226, 0.75)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = 'rgba(207, 251, 226, 0.85)';
+            ctx.lineWidth = 2.4;
+            ctx.setLineDash([6, 5]);
             ctx.beginPath();
             ctx.moveTo(player.x, player.y - 36);
-            ctx.lineTo(t.x, t.y);
+            ctx.quadraticCurveTo((player.x + t.x) / 2, Math.min(player.y - 36, t.y) - 24, t.x, t.y);
             ctx.stroke();
             ctx.restore();
           }
         }
+
+        const l5Entities: { y: number; draw: () => void }[] = [];
 
         const followerCount = Math.min(9, Math.floor(l5Hikers / 11));
         const jerseyColors = ['#1B4332', '#E76F51', '#274E3D', '#F4A261', '#3B7A57'];
@@ -1749,29 +2408,50 @@ export function CanvasGameStage({
           const idx = Math.min(player.trail.length - 1, f * 6);
           const pt = player.trail[idx];
           if (!pt) continue;
-          const by = pt.y - 18 + Math.sin(clock * 8 + f) * 4;
-          ctx.fillStyle = jerseyColors[f % jerseyColors.length];
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(pt.x, by, 13, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          drawVectorIcon(ctx, 'star', pt.x, by, 7, '#FFFFFF');
+          const ds = getDepthScale(pt.y);
+          l5Entities.push({
+            y: pt.y,
+            draw: () => {
+              const by = pt.y - 18 * ds + Math.sin(clock * 8 + f) * 4;
+              ctx.fillStyle = 'rgba(11, 31, 23, 0.24)';
+              ctx.beginPath();
+              ctx.ellipse(pt.x + 2, pt.y + 2, 13 * ds, 4 * ds, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = jerseyColors[f % jerseyColors.length];
+              ctx.strokeStyle = '#FFFFFF';
+              ctx.lineWidth = 2.5 * ds;
+              ctx.beginPath();
+              ctx.arc(pt.x, by, 13 * ds, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              drawVectorIcon(ctx, 'star', pt.x, by, 7 * ds, '#FFFFFF');
+            },
+          });
         }
         for (const t of l5Tokens) {
-          drawRichBadge(
-            t.x,
-            t.y,
-            t.label,
-            t.kind === 'club' ? '#1B4332' : '#E76F51',
-            t.kind === 'club' ? '#1B4332' : '#621100',
-            t.kind === 'club' ? 'club' : 'social',
-            t.x * 0.01,
-            23
-          );
+          l5Entities.push({
+            y: t.y,
+            draw: () =>
+              drawRichBadge(
+                t.x,
+                t.y,
+                t.label,
+                t.kind === 'club' ? '#1B4332' : '#E76F51',
+                t.kind === 'club' ? '#1B4332' : '#621100',
+                t.kind === 'club' ? 'club' : 'social',
+                t.x * 0.01,
+                23,
+                getDepthScale(t.y)
+              ),
+          });
         }
-        drawPlayer(player.x, player.y, 94);
+        l5Entities.push({
+          y: player.y,
+          draw: () => drawPlayer(player.x, player.y, 94, getDepthScale(player.y)),
+        });
+
+        l5Entities.sort((a, b) => a.y - b.y);
+        for (const e of l5Entities) e.draw();
       }
 
       if (level.id === 6) {
@@ -1779,14 +2459,26 @@ export function CanvasGameStage({
 
         const gw = 430;
         const gx = (CW - gw) / 2;
-        drawRoundedRect(ctx, gx, 20, gw, 28, 14);
-        ctx.fillStyle = 'rgba(255,255,255,0.95)';
+        // 3D beveled revenue bar shell
+        drawRoundedRectPath(ctx, gx, 23, gw, 28, 14);
+        ctx.fillStyle = 'rgba(11, 31, 23, 0.25)';
+        ctx.fill();
+        drawRoundedRectPath(ctx, gx, 20, gw, 28, 14);
+        ctx.fillStyle = 'rgba(255,255,255,0.96)';
         ctx.fill();
 
         const pct = Math.min(1, l6Revenue / 12500);
         if (pct > 0) {
-          drawRoundedRect(ctx, gx + 4, 24, Math.max(18, (gw - 8) * pct), 20, 10);
-          ctx.fillStyle = l6Revenue > LEVEL_6_COSTS_GEL ? '#1B4332' : '#E76F51';
+          const barGrad = ctx.createLinearGradient(gx + 4, 24, gx + (gw - 8) * pct, 44);
+          if (l6Revenue > LEVEL_6_COSTS_GEL) {
+            barGrad.addColorStop(0, '#276749');
+            barGrad.addColorStop(1, '#1B4332');
+          } else {
+            barGrad.addColorStop(0, '#F4A261');
+            barGrad.addColorStop(1, '#E76F51');
+          }
+          drawRoundedRectPath(ctx, gx + 4, 24, Math.max(18, (gw - 8) * pct), 20, 10);
+          ctx.fillStyle = barGrad;
           ctx.fill();
         }
         const costX = gx + (LEVEL_6_COSTS_GEL / 12500) * gw;
@@ -1802,13 +2494,14 @@ export function CanvasGameStage({
         ctx.textAlign = 'center';
         ctx.fillText('ხარჯი 10k GEL', costX, 66);
 
-        // Ground anticipation shadow markers + falling items
+        // Ground anticipation shadow markers + 3D depth-scaled falling badges
         for (const d of l6Drops) {
-          const shadowSize = Math.max(8, 22 * (d.y / 404));
+          const fallRatio = Math.max(0.25, Math.min(1, d.y / 404));
+          const shadowSize = 8 + 18 * fallRatio;
           ctx.fillStyle =
-            d.kind === 'cost' ? 'rgba(186,26,26,0.28)' : 'rgba(27,67,50,0.25)';
+            d.kind === 'cost' ? 'rgba(186,26,26,0.32)' : 'rgba(11,31,23,0.3)';
           ctx.beginPath();
-          ctx.ellipse(d.x, 405, shadowSize, 5, 0, 0, Math.PI * 2);
+          ctx.ellipse(d.x, 405, shadowSize, 5.5, 0, 0, Math.PI * 2);
           ctx.fill();
 
           drawRichBadge(
@@ -1819,10 +2512,11 @@ export function CanvasGameStage({
             d.kind === 'cost' ? '#BA1A1A' : '#1B4332',
             d.kind === 'cost' ? 'cost' : d.kind === 'sponsor' ? 'can' : 'coin',
             0,
-            21
+            21,
+            0.85 + fallRatio * 0.2
           );
         }
-        drawPlayer(player.x, player.y, 94);
+        drawPlayer(player.x, player.y, 94, 1.03);
       }
 
       if (level.id === 7) {
@@ -1834,43 +2528,20 @@ export function CanvasGameStage({
           const matched = val === st.target;
           const b = stationBounce[st.key];
           const sc = b > 0 ? 1 + Math.sin(b * 20) * 0.08 : 1;
-
-          ctx.save();
-          ctx.translate(st.x, st.y);
-          ctx.scale(sc, sc);
-          drawRoundedRect(ctx, -90, -72, 180, 128, 18);
-          ctx.fillStyle = matched ? '#CFFBE2' : 'rgba(255,255,255,0.96)';
-          ctx.fill();
-          ctx.strokeStyle = matched ? '#1B4332' : st.color;
-          ctx.lineWidth = matched ? 4.5 : 3;
-          ctx.stroke();
-
-          ctx.font = '700 16px "Red Hat Text", sans-serif';
-          ctx.fillStyle = '#1F2937';
-          ctx.textAlign = 'center';
-          ctx.fillText(st.label, 0, -40);
-
-          ctx.font = '700 20px "Source Code Pro", monospace';
-          ctx.fillStyle = matched ? '#1B4332' : st.color;
-          ctx.fillText(`${val.toLocaleString()} GEL`, 0, -8);
-
-          // Live fill bar inside each station card
-          drawRoundedRect(ctx, -70, 10, 140, 10, 5);
-          ctx.fillStyle = '#E2E3E0';
-          ctx.fill();
-          const fpct = Math.min(1, val / st.target);
-          if (fpct > 0) {
-            drawRoundedRect(ctx, -70, 10, Math.max(10, 140 * fpct), 10, 5);
-            ctx.fillStyle = matched ? '#1B4332' : st.color;
-            ctx.fill();
-          }
-
-          ctx.font = '600 12px "Instrument Sans", sans-serif';
-          ctx.fillStyle = '#454745';
-          ctx.fillText(`მიზანი: ${st.target.toLocaleString()} · დააკლიკე`, 0, 38);
-          ctx.restore();
+          drawGrantStation3D(
+            ctx,
+            st.x,
+            st.y,
+            sc,
+            st.label,
+            val,
+            st.target,
+            st.color,
+            matched,
+            clock
+          );
         }
-        drawPlayer(player.x, player.y, 94);
+        drawPlayer(player.x, player.y, 94, 1.03);
       }
 
       // Arcing parcel projectiles
@@ -1942,6 +2613,69 @@ export function CanvasGameStage({
         ctx.restore();
       }
 
+      // Cheering clapping crowd silhouettes during summit/finish ovation!
+      if (ovationTimer > 0) {
+        const fadeIn = Math.min(1, ovationTimer * 2.5);
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+        const crowdXs = [70, 128, 186, 244, 780, 838, 896, 954];
+        const shirtColors = ['#1B4332', '#E76F51', '#276749', '#F4A261'];
+        crowdXs.forEach((cx, idx) => {
+          const hop = Math.abs(Math.sin(clock * 11 + idx * 1.1)) * 11;
+          const by = CH - 18 - hop;
+          const clap = Math.sin(clock * 18 + idx * 0.7) * 5;
+          const col = shirtColors[idx % shirtColors.length];
+
+          // Cheering torso
+          ctx.fillStyle = col;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, by + 16, 17, Math.PI, 0);
+          ctx.fill();
+          ctx.stroke();
+
+          // Happy bobbing head
+          ctx.fillStyle = '#F6C8A0';
+          ctx.beginPath();
+          ctx.arc(cx, by - 4, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Clapping raised hands!
+          ctx.strokeStyle = '#F6C8A0';
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - 12, by + 6);
+          ctx.lineTo(cx - 8 + clap, by - 22);
+          ctx.moveTo(cx + 12, by + 6);
+          ctx.lineTo(cx + 8 - clap, by - 22);
+          ctx.stroke();
+        });
+
+        // Subtle celebratory top pill banner
+        const bannerText = '👏 აპლოდისმენტები და ოვაციები!';
+        ctx.font = '800 18px "Red Hat Text", sans-serif';
+        const bw = ctx.measureText(bannerText).width + 38;
+        const bx = (CW - bw) / 2;
+        const by = 56 + Math.sin(clock * 6) * 3;
+        drawRoundedRectPath(ctx, bx, by, bw, 38, 19);
+        ctx.fillStyle = '#1B4332';
+        ctx.fill();
+        ctx.strokeStyle = '#CFFBE2';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(bannerText, CW / 2, by + 19);
+        ctx.restore();
+      }
+
+      // Foreground parallax foliage & atmospheric depth vignette
+      drawForegroundDepthFrame(ctx, CW, CH, camX, clock);
+
       // Paused overlay
       if (pausedRef.current) {
         ctx.fillStyle = 'rgba(26, 28, 26, 0.45)';
@@ -1976,7 +2710,7 @@ export function CanvasGameStage({
     if (!isWin) {
       setIsWin(true);
       setStatusLabel(`15 000 GEL → ${GRANT_TIMEFRAME} 1 000 მოლაშქრე!`);
-      onAwardPoints(220, 'best');
+      onAwardPoints(220, 'ovation');
       onUpdateLevelState(
         true,
         `აპი 7k / მარკეტინგი 5k / პარტნიორები 3k → ${GRANT_TIMEFRAME} 1 000 მომხმარებელი`
@@ -1991,8 +2725,8 @@ export function CanvasGameStage({
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center gap-3 px-4 py-4 sm:px-6 lg:px-12">
-      {/* Playable 2D Canvas Frame */}
-      <div className="relative w-full overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low">
+      {/* Playable 2.5D Diorama Canvas Frame */}
+      <div className="relative w-full overflow-hidden rounded-2xl border border-outline-variant bg-surface-container-low shadow-[0_20px_50px_-20px_rgba(27,67,50,0.35)]">
         <canvas
           ref={canvasRef}
           width={CW}
@@ -2003,7 +2737,7 @@ export function CanvasGameStage({
         {/* Top-left clickable Level Progress Dots + Combo Badge */}
         <div className="absolute left-3 top-3 z-20 flex items-center gap-2">
           <div
-            className="flex items-center gap-1.5 rounded-md border border-outline-variant bg-surface-container-low/95 px-2.5 py-1.5"
+            className="flex items-center gap-1.5 rounded-lg border border-outline-variant/80 bg-surface-container-low/90 px-2.5 py-1.5 shadow-sm backdrop-blur-sm"
             role="navigation"
             aria-label="ტურზე გადასვლა"
           >
@@ -2028,7 +2762,7 @@ export function CanvasGameStage({
           </div>
 
           {comboDisplay >= 2 && (
-            <span className="rounded-md bg-secondary px-2.5 py-1 font-mono text-xs font-bold text-on-secondary shadow-sm tabular-nums">
+            <span className="rounded-lg bg-secondary px-2.5 py-1 font-mono text-xs font-bold text-on-secondary shadow-md tabular-nums">
               კომბო ×{comboDisplay}
             </span>
           )}
@@ -2036,12 +2770,12 @@ export function CanvasGameStage({
 
         {/* Level 5 Go-to-Market Brand Promo Visual */}
         {level.id === 5 && (
-          <div className="absolute right-3 top-3 z-20 flex w-36 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low/95 p-1.5 shadow-sm sm:w-40">
+          <div className="absolute right-3 top-3 z-20 flex w-36 flex-col overflow-hidden rounded-xl border border-outline-variant/80 bg-surface-container-low/92 p-1.5 shadow-lg backdrop-blur-sm sm:w-40">
             <img
               src={ASSETS.promo}
               alt="ჰაიკიდეს ბრენდის პრომო ვიზუალი"
               referrerPolicy="no-referrer"
-              className="h-20 w-full rounded object-cover sm:h-24"
+              className="h-20 w-full rounded-lg object-cover sm:h-24"
             />
             <span className="mt-1 text-center text-[10px] font-bold text-primary">
               ბრენდის პრომო ვიზუალი

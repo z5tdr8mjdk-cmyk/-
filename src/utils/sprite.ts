@@ -3,10 +3,22 @@
  * white studio background using a fast border flood-fill so she blends
  * seamlessly onto the 2D mountain game canvas without a white box.
  */
+function shouldUseAnonymousCors(src: string): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!/^https?:\/\//i.test(src)) return false;
+  try {
+    return new URL(src).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function loadCutoutCharacter(src: string): Promise<HTMLCanvasElement | HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (shouldUseAnonymousCors(src)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       try {
         const w = img.naturalWidth || 300;
@@ -108,17 +120,21 @@ export function loadCutoutCharacter(src: string): Promise<HTMLCanvasElement | HT
         if (maxX > minX && maxY > minY) {
           const cw = maxX - minX + 1;
           const ch = maxY - minY + 1;
-          const cropped = document.createElement('canvas');
-          cropped.width = cw;
-          cropped.height = ch;
-          const cctx = cropped.getContext('2d');
-          if (cctx) {
-            cctx.drawImage(off, minX, minY, cw, ch, 0, 0, cw, ch);
-            resolve(cropped);
-            return;
+          if (cw >= 10 && ch >= 10) {
+            const cropped = document.createElement('canvas');
+            cropped.width = cw;
+            cropped.height = ch;
+            const cctx = cropped.getContext('2d');
+            if (cctx) {
+              cctx.drawImage(off, minX, minY, cw, ch, 0, 0, cw, ch);
+              resolve(cropped);
+              return;
+            }
           }
+          resolve(img);
+          return;
         }
-        resolve(off);
+        resolve(img);
       } catch {
         resolve(img);
       }
@@ -131,7 +147,9 @@ export function loadCutoutCharacter(src: string): Promise<HTMLCanvasElement | HT
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (shouldUseAnonymousCors(src)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = (e) => reject(e);
     img.src = src;

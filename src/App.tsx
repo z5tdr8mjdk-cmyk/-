@@ -10,6 +10,7 @@ import {
 import { loadProgress, saveProgress } from './utils/storage';
 import {
   playAltChoiceSound,
+  playApplauseAndOvationSound,
   playBestChoiceSound,
   playComboSound,
   playFireworkSound,
@@ -61,7 +62,7 @@ export default function App() {
   const handleAwardPoints = useCallback(
     (
       amount: number,
-      soundType: 'best' | 'alt' | 'step' | 'jump' | 'combo' | 'firework' = 'step',
+      soundType: 'best' | 'alt' | 'step' | 'jump' | 'combo' | 'firework' | 'ovation' = 'step',
       comboLevel = 1
     ) => {
       if (progress.soundEnabled) {
@@ -70,6 +71,7 @@ export default function App() {
         else if (soundType === 'jump') playJumpSound();
         else if (soundType === 'combo') playComboSound(comboLevel);
         else if (soundType === 'firework') playFireworkSound();
+        else if (soundType === 'ovation') playApplauseAndOvationSound(2.5);
         else playNextLevelSound();
       }
       if (amount <= 0) return;
